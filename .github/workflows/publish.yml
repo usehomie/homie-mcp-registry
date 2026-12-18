@@ -1,0 +1,39 @@
+name: Publish Homie to the MCP Registry
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.repository == 'usehomie/homie-mcp-registry' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Verify the publisher release
+        env:
+          VERSION: v1.8.36
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          url="https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/$archive"
+          curl -fsSL "$url" -o "$archive"
+          echo "3d76bc8282264915d92b5a6ca4b9936f30ab4198224934252e1ca7938b10cde4  $archive" | sha256sum -c -
+          curl -fsSL "$url.sigstore.json" -o "$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$VERSION" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+      - name: Validate the hosted server listing
+        run: ./mcp-publisher validate server.json
+      - name: Publish with GitHub identity
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing server.json
